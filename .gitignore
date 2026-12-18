@@ -1,0 +1,7 @@
+# safety net, see booknest-library/.gitignore
+.env
+**/node_modules/
+**/build/
+**/.gradle/
+**/dist/
+
