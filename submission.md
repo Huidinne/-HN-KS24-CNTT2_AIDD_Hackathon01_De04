@@ -1,9 +1,10 @@
 # PHIẾU NỘP BÀI – HACKATHON 01
 
 - **Mã đề:** 04
-- **Họ và tên:**
-- **Lớp:**
-- **Link repository GitHub:**
+- **Họ và tên:** Đinh Quang Huy
+- **Lớp:** HN-K24-CNTT2
+- **Link repository GitHub:** https://github.com/Huidinne/-HN-KS24-CNTT2_AIDD_Hackathon01_De04.git
+
 - **Hệ điều hành:** Windows 11
 - **Phiên bản Java, Node.js:** Java 17.0.12 (JDK 17 dùng cho `gradlew`), Node.js v26.15.0; MySQL 8.0.44
 
