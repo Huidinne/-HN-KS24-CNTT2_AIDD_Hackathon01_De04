@@ -1,6 +1,6 @@
 body {
   font-family: system-ui, -apple-system, sans-serif;
-  max-width: 1080px;
+  max-width: 1360px;
   margin: 24px auto;
   padding: 0 16px;
   color: #1e293b;
@@ -42,6 +42,14 @@ button.secondary { background: #475569; margin-right: 4px; }
 table { width: 100%; border-collapse: collapse; font-size: 14px; }
 th, td { padding: 8px 10px; border-bottom: 1px solid #e2e8f0; text-align: left; }
 th { background: #f1f5f9; }
+button.warn { background: #b45309; }
+.actions { white-space: nowrap; }
+.actions .inline { display: inline-flex; gap: 4px; margin-right: 6px; }
+.actions input.days { width: 56px; padding: 6px; }
+.actions select, .actions button { padding: 6px 8px; font-size: 13px; }
+.sub { color: #64748b; font-size: 12px; }
+.history-row > td { background: #f8fafc; }
+table.inner { margin-top: 6px; background: #fff; }
 .banner { padding: 10px; border-radius: 6px; margin-bottom: 12px; }
 .banner.ok { background: #dcfce7; color: #166534; }
 .banner.err { background: #fee2e2; color: #991b1b; }
