@@ -6,7 +6,9 @@ import com.booknest.model.Book;
 import com.booknest.model.Loan;
 import com.booknest.model.LoanStatus;
 import com.booknest.model.Member;
+import com.booknest.dto.MemberReportRow;
 import com.booknest.model.RenewalHistory;
+import com.booknest.model.ReturnCondition;
 import com.booknest.repository.BookRepository;
 import com.booknest.repository.LoanRepository;
 import com.booknest.repository.MemberRepository;
@@ -14,10 +16,12 @@ import com.booknest.repository.RenewalHistoryRepository;
 import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.TreeMap;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -37,6 +41,11 @@ public class LoanService {
   /** Late days 1..3 cost 1x the daily fine, every later day costs 2x. */
   public static final int SINGLE_RATE_LATE_DAYS = 3;
   public static final int DOUBLE_RATE_MULTIPLIER = 2;
+  public static final int ON_TIME_RETURN_BONUS_POINTS = 10;
+  public static final int LATE_RETURN_PENALTY_POINTS = 10;
+  public static final int LATE_PENALTY_FROM_DAYS = 4;
+  /** Own rule for MINOR_DAMAGE returns, see docs/spec.md §4.2. */
+  public static final int MINOR_DAMAGE_FEE_PERCENT = 10;
   private static final List<LoanStatus> ACTIVE_STATUSES = List.of(LoanStatus.RESERVED, LoanStatus.BORROWED);
 
   private final LoanRepository loanRepository;
@@ -224,6 +233,92 @@ public class LoanService {
     result.put("loan", saved);
     result.put("fine", fine);
     result.put("history", renewalHistoryRepository.findByLoan_IdOrderByIdAsc(loanId));
+    return result;
+  }
+
+  private ReturnCondition parseReturnCondition(String rawCondition) {
+    if (rawCondition == null) {
+      return ReturnCondition.GOOD;
+    }
+    for (ReturnCondition condition : ReturnCondition.values()) {
+      if (condition.name().equals(rawCondition)) {
+        return condition;
+      }
+    }
+    throw new ApiException(HttpStatus.BAD_REQUEST, "condition must be GOOD or MINOR_DAMAGE");
+  }
+
+  /** Points delta for a GOOD return: on time +10, 1-3 days late 0, from 4 days late -10. */
+  static int goodConditionPointsDelta(long lateDays) {
+    if (lateDays == 0) {
+      return ON_TIME_RETURN_BONUS_POINTS;
+    }
+    if (lateDays < LATE_PENALTY_FROM_DAYS) {
+      return 0;
+    }
+    return -LATE_RETURN_PENALTY_POINTS;
+  }
+
+  /**
+   * Own rule (docs/spec.md §4.2): MINOR_DAMAGE pays 10% of the book price as damage fee and never earns
+   * the on-time bonus, but the late penalty still applies: delta = min(0, GOOD delta).
+   */
+  static int pointsDelta(ReturnCondition condition, long lateDays) {
+    int goodDelta = goodConditionPointsDelta(lateDays);
+    return condition == ReturnCondition.MINOR_DAMAGE ? Math.min(0, goodDelta) : goodDelta;
+  }
+
+  static int damageFee(ReturnCondition condition, int bookPrice) {
+    return condition == ReturnCondition.MINOR_DAMAGE ? bookPrice * MINOR_DAMAGE_FEE_PERCENT / 100 : 0;
+  }
+
+  @Transactional
+  public Loan returnLoan(Long loanId, String rawCondition) {
+    ReturnCondition condition = parseReturnCondition(rawCondition);
+    Loan loan = findLoan(loanId);
+    if (loan.getStatus() != LoanStatus.BORROWED) {
+      throw new ApiException(HttpStatus.CONFLICT, "Only BORROWED loans can be returned (current status: " + loan.getStatus() + ")");
+    }
+    Book book = loan.getBook();
+    Member member = loan.getMember();
+    long late = lateDays(loan.getDueDate());
+
+    int currentPoints = member.getPoints();
+    int newPoints = Math.max(0, currentPoints + pointsDelta(condition, late));
+    member.setPoints(newPoints);
+    memberRepository.save(member);
+
+    loan.setLateFine(calculateLateFine(book.getDailyFine(), book.getPrice(), late));
+    loan.setDamageFee(damageFee(condition, book.getPrice()));
+    loan.setPointsChange(newPoints - currentPoints);
+    loan.setReturnCondition(condition.name());
+    loan.setReturnedDate(getToday());
+    loan.setStatus(LoanStatus.RETURNED);
+    return loanRepository.save(loan);
+  }
+
+  /** RETURNED loans with from <= returnedDate <= to, one row per member, ordered by member id. */
+  public Map<String, Object> buildMemberReport(String rawFrom, String rawTo) {
+    LocalDate from = parseStrictDate(rawFrom, "from");
+    LocalDate to = parseStrictDate(rawTo, "to");
+    if (from.isAfter(to)) {
+      throw new ApiException(HttpStatus.BAD_REQUEST, "from must not be after to");
+    }
+    Map<Long, List<Loan>> loansByMember = new TreeMap<>();
+    for (Loan loan : loanRepository.findByStatusAndReturnedDateBetween(LoanStatus.RETURNED, from, to)) {
+      loansByMember.computeIfAbsent(loan.getMember().getId(), id -> new ArrayList<>()).add(loan);
+    }
+    List<MemberReportRow> rows = new ArrayList<>();
+    for (List<Loan> memberLoans : loansByMember.values()) {
+      Member member = memberLoans.get(0).getMember();
+      int lateCount = (int) memberLoans.stream().filter(l -> l.getReturnedDate().isAfter(l.getDueDate())).count();
+      long totalFine = memberLoans.stream().mapToLong(l -> (long) l.getRenewalFine() + l.getLateFine()).sum();
+      rows.add(new MemberReportRow(member.getId(), member.getFullName(), memberLoans.size(), lateCount, totalFine));
+    }
+    Map<String, Object> result = new LinkedHashMap<>();
+    result.put("from", from.toString());
+    result.put("to", to.toString());
+    result.put("rows", rows);
     return result;
   }
 

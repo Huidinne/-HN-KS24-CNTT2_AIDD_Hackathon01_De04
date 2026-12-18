@@ -41,6 +41,14 @@ public class LoanController {
     return loanService.renewLoan(id, extraDays);
   }
 
+  @PostMapping("/{id}/return")
+  public Map<String, Loan> returnLoan(@PathVariable Long id, @RequestBody(required = false) JsonNode body) {
+    // No body, no field or null -> GOOD (default). A non-text value (e.g. 5) is passed on as invalid -> 400.
+    JsonNode value = body == null ? null : body.get("condition");
+    String condition = value == null || value.isNull() ? null : (value.isTextual() ? value.asText() : value.toString());
+    return Map.of("loan", loanService.returnLoan(id, condition));
+  }
+
   @GetMapping("/{id}/renewals")
   public Map<String, List<RenewalHistory>> listRenewals(@PathVariable Long id) {
     return Map.of("history", loanService.listRenewalHistory(id));
