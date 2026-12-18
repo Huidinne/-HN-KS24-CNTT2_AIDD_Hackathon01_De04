@@ -475,7 +475,61 @@ $ curl -X POST "http://localhost:8080/api/loans" -H 'Content-Type: application/j
 Dán kết quả `git log --oneline`, `git diff --stat <commit đầu> HEAD`, `git status` và `npm run build` (trong `frontend/`). Ghi 1–2 câu nhận xét: có tệp nào bị sửa ngoài phạm vi không.
 
 ```text
-(điền sau commit cuối)
+(Đo tại commit 2353744, trước commit cuối; commit cuối chỉ điền mục 6 này của submission.md.)
+
+$ git log --oneline
+2353744 docs: submission with real run evidence and review of sample-agent.diff
+4891d90 feat(ui): member filter, pick-up/renew/return actions, renewal history and member report
+58a86e5 feat(4.3): return loans with points and MINOR_DAMAGE fee, per-member report
+d23021a feat(4.2): renew loans with late fine, member quota and renewal_history table
+d385c57 fix(4.1): case-insensitive trimmed keyword search, memberId filter, pick-up endpoint
+082abc3 docs: add agent conventions, spec and plan
+10bac99 chore: initial starter-kit (unmodified)
+
+$ git diff --stat 10bac99 HEAD
+ .gitignore                                         |   7 +
+ AGENTS.md                                          |  49 +++
+ .../com/booknest/controller/LoanController.java    |  33 +-
+ .../com/booknest/controller/ReportController.java  |  25 ++
+ .../java/com/booknest/dto/MemberReportRow.java     |  10 +
+ .../booknest/exception/GlobalExceptionHandler.java |  12 +
+ .../java/com/booknest/model/RenewalHistory.java    |  59 +++
+ .../java/com/booknest/model/ReturnCondition.java   |   7 +
+ .../com/booknest/repository/LoanRepository.java    |   5 +
+ .../repository/RenewalHistoryRepository.java       |   9 +
+ .../java/com/booknest/service/LoanService.java     | 244 +++++++++++-
+ .../booknest/service/LateFineCalculatorTest.java   |  33 ++
+ .../java/com/booknest/service/ReturnRulesTest.java |  31 ++
+ booknest-library/frontend/index.html               |   1 +
+ booknest-library/frontend/src/App.jsx              | 249 +++++++++++-
+ booknest-library/frontend/src/api/loansApi.js      |  34 +-
+ booknest-library/frontend/src/styles.css           |  10 +-
+ docs/plan.md                                       |  21 +
+ docs/spec.md                                       | 161 ++++++++
+ submission.md                                      | 431 ++++++++++++++++++++-
+ 20 files changed, 1390 insertions(+), 41 deletions(-)
+
+$ git status
+On branch main
+nothing to commit, working tree clean
+
+$ git ls-files | grep -E "(^|/)\.env$|node_modules|/build/|\.gradle/|dist/"   (không có dòng nào = không commit bí mật/thư mục build)
+(rỗng)
+
+$ cd booknest-library/frontend && npm run build
+
+> booknest-frontend@1.0.0 build
+> vite build
+
+vite v5.4.21 building for production...
+transforming...
+✓ 32 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/index.html                   0.46 kB │ gzip:  0.30 kB
+dist/assets/index-Ncn0KMpK.css    1.31 kB │ gzip:  0.59 kB
+dist/assets/index-1_ipZWZ7.js   151.67 kB │ gzip: 48.82 kB
+✓ built in 595ms
 ```
 
 Nhận xét phạm vi: chỉ sửa/thêm tệp trong `backend/src` (controller, service, model, repository, dto, exception handler, 2 unit test), `frontend/src` + `frontend/index.html` (chỉ thêm favicon rỗng để Console không báo 404), cùng tài liệu `AGENTS.md`, `docs/`, `submission.md`, `.gitignore` gốc. Không sửa `database/init.sql`, `.env.example`, `build.gradle`, `vite.config.js`, `sample-agent.diff`; `.env`, `backend/build/`, `backend/.gradle/`, `frontend/node_modules/`, `frontend/dist/` không có trong repository.
