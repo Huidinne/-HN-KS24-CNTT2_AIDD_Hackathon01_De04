@@ -2,7 +2,9 @@ package com.booknest.controller;
 
 import com.booknest.dto.CreateLoanRequest;
 import com.booknest.model.Loan;
+import com.booknest.model.RenewalHistory;
 import com.booknest.service.LoanService;
+import com.fasterxml.jackson.databind.JsonNode;
 import java.util.List;
 import java.util.Map;
 import org.springframework.http.HttpStatus;
@@ -29,6 +31,19 @@ public class LoanController {
   @PostMapping("/{id}/pickup")
   public Map<String, Loan> pickUpLoan(@PathVariable Long id) {
     return Map.of("loan", loanService.pickUpLoan(id));
+  }
+
+  @PostMapping("/{id}/renew")
+  public Map<String, Object> renewLoan(@PathVariable Long id, @RequestBody(required = false) JsonNode body) {
+    // Only a JSON whole number is accepted: 2.5, 3.0, "3", "abc", null or a missing field become null -> 400.
+    JsonNode value = body == null ? null : body.get("extraDays");
+    Integer extraDays = value != null && value.isIntegralNumber() && value.canConvertToInt() ? value.intValue() : null;
+    return loanService.renewLoan(id, extraDays);
+  }
+
+  @GetMapping("/{id}/renewals")
+  public Map<String, List<RenewalHistory>> listRenewals(@PathVariable Long id) {
+    return Map.of("history", loanService.listRenewalHistory(id));
   }
 
   @PostMapping

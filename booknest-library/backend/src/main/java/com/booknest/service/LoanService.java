@@ -6,13 +6,18 @@ import com.booknest.model.Book;
 import com.booknest.model.Loan;
 import com.booknest.model.LoanStatus;
 import com.booknest.model.Member;
+import com.booknest.model.RenewalHistory;
 import com.booknest.repository.BookRepository;
 import com.booknest.repository.LoanRepository;
 import com.booknest.repository.MemberRepository;
+import com.booknest.repository.RenewalHistoryRepository;
 import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
+import java.time.temporal.ChronoUnit;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -24,22 +29,49 @@ public class LoanService {
   public static final int MAX_ACTIVE_LOANS = 3;
   /** The library holds a reserved book on borrowDate and the 2 following days. */
   public static final int HOLD_EXTRA_DAYS = 2;
+  public static final int MIN_EXTRA_DAYS = 1;
+  public static final int MAX_EXTRA_DAYS = 7;
+  public static final int MAX_RENEWALS_PER_LOAN = 2;
+  public static final int MAX_OVERDUE_DAYS_TO_RENEW = 5;
+  public static final int MEMBER_RENEWAL_DAY_QUOTA = 10;
+  /** Late days 1..3 cost 1x the daily fine, every later day costs 2x. */
+  public static final int SINGLE_RATE_LATE_DAYS = 3;
+  public static final int DOUBLE_RATE_MULTIPLIER = 2;
   private static final List<LoanStatus> ACTIVE_STATUSES = List.of(LoanStatus.RESERVED, LoanStatus.BORROWED);
 
   private final LoanRepository loanRepository;
   private final BookRepository bookRepository;
   private final MemberRepository memberRepository;
+  private final RenewalHistoryRepository renewalHistoryRepository;
   private final String configuredToday;
 
   public LoanService(
       LoanRepository loanRepository,
       BookRepository bookRepository,
       MemberRepository memberRepository,
+      RenewalHistoryRepository renewalHistoryRepository,
       @Value("${booknest.today:2026-12-22}") String configuredToday) {
     this.loanRepository = loanRepository;
     this.bookRepository = bookRepository;
     this.memberRepository = memberRepository;
+    this.renewalHistoryRepository = renewalHistoryRepository;
     this.configuredToday = configuredToday;
+  }
+
+  /** Days past the due date as of TODAY; never negative (returning on the due date is 0). */
+  public long lateDays(LocalDate dueDate) {
+    return Math.max(ChronoUnit.DAYS.between(dueDate, getToday()), 0);
+  }
+
+  /** Shared late fine rule (renewal and return): tiered daily fine, capped at the book price per calculation. */
+  public static int calculateLateFine(int dailyFine, int bookPrice, long lateDays) {
+    if (lateDays <= 0) {
+      return 0;
+    }
+    long singleRateDays = Math.min(lateDays, SINGLE_RATE_LATE_DAYS);
+    long doubleRateDays = lateDays - singleRateDays;
+    long fine = singleRateDays * dailyFine + doubleRateDays * DOUBLE_RATE_MULTIPLIER * (long) dailyFine;
+    return (int) Math.min(fine, bookPrice);
   }
 
   public LocalDate getToday() {
@@ -131,6 +163,68 @@ public class LoanService {
     }
     loan.setStatus(LoanStatus.BORROWED);
     return loanRepository.save(loan);
+  }
+
+  public List<RenewalHistory> listRenewalHistory(Long loanId) {
+    findLoan(loanId);
+    return renewalHistoryRepository.findByLoan_IdOrderByIdAsc(loanId);
+  }
+
+  /**
+   * Renews a BORROWED loan. extraDays is null when the request did not carry a JSON whole number.
+   * Order of checks: 400 (input) -> 404 (loan) -> 409 (rules).
+   */
+  @Transactional
+  public Map<String, Object> renewLoan(Long loanId, Integer extraDays) {
+    if (extraDays == null || extraDays < MIN_EXTRA_DAYS || extraDays > MAX_EXTRA_DAYS) {
+      throw new ApiException(HttpStatus.BAD_REQUEST, "extraDays must be a whole number from 1 to 7");
+    }
+    Loan loan = findLoan(loanId);
+    if (loan.getStatus() != LoanStatus.BORROWED) {
+      throw new ApiException(HttpStatus.CONFLICT, "Only BORROWED loans can be renewed (current status: " + loan.getStatus() + ")");
+    }
+    LocalDate today = getToday();
+    LocalDate oldDueDate = loan.getDueDate();
+    long overdueDays = lateDays(oldDueDate);
+    if (overdueDays > MAX_OVERDUE_DAYS_TO_RENEW) {
+      throw new ApiException(HttpStatus.CONFLICT, "Loan is " + overdueDays + " days overdue (more than 5); it cannot be renewed");
+    }
+    if (loan.getRenewalCount() >= MAX_RENEWALS_PER_LOAN) {
+      throw new ApiException(HttpStatus.CONFLICT, "A loan can be renewed at most 2 times");
+    }
+    int usedRenewalDays = loanRepository.findByMemberIdAndStatus(loan.getMember().getId(), LoanStatus.BORROWED)
+        .stream()
+        .mapToInt(Loan::getRenewedDays)
+        .sum();
+    if (usedRenewalDays + extraDays > MEMBER_RENEWAL_DAY_QUOTA) {
+      throw new ApiException(HttpStatus.CONFLICT, "Member renewal quota exceeded: already " + usedRenewalDays
+          + " renewed days on BORROWED loans, at most " + (MEMBER_RENEWAL_DAY_QUOTA - usedRenewalDays) + " more allowed");
+    }
+
+    int fine = calculateLateFine(loan.getBook().getDailyFine(), loan.getBook().getPrice(), overdueDays);
+    LocalDate baseDate = overdueDays > 0 ? today : oldDueDate;
+    LocalDate newDueDate = baseDate.plusDays(extraDays);
+
+    loan.setDueDate(newDueDate);
+    loan.setRenewalCount(loan.getRenewalCount() + 1);
+    loan.setRenewedDays(loan.getRenewedDays() + extraDays);
+    loan.setRenewalFine(loan.getRenewalFine() + fine);
+    Loan saved = loanRepository.save(loan);
+
+    RenewalHistory entry = new RenewalHistory();
+    entry.setLoan(saved);
+    entry.setOldDueDate(oldDueDate);
+    entry.setNewDueDate(newDueDate);
+    entry.setExtraDays(extraDays);
+    entry.setFine(fine);
+    entry.setRenewedOn(today);
+    renewalHistoryRepository.save(entry);
+
+    Map<String, Object> result = new LinkedHashMap<>();
+    result.put("loan", saved);
+    result.put("fine", fine);
+    result.put("history", renewalHistoryRepository.findByLoan_IdOrderByIdAsc(loanId));
+    return result;
   }
 
   public Loan createLoan(CreateLoanRequest request) {
