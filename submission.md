@@ -2,7 +2,7 @@
 
 - **Mã đề:** 04
 - **Họ và tên:** Đinh Quang Huy
-- **Lớp:** HN-K24-CNTT2
+- **Lớp:** HN-KS  24-CNTT2
 - **Link repository GitHub:** https://github.com/Huidinne/-HN-KS24-CNTT2_AIDD_Hackathon01_De04.git
 
 - **Hệ điều hành:** Windows 11
